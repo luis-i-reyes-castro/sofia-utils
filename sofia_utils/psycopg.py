@@ -13,6 +13,7 @@ from psycopg import (
     AsyncCursor,
     Connection,
     Cursor,
+    sql,
 )
 from psycopg.rows import (
     DictRow,
@@ -223,18 +224,24 @@ async def async_pooled_connection(
 # -----------------------------------------------------------------------------------------
 # WRAPPERS
 
-@lru_cache( maxsize = 32)
+@lru_cache( maxsize = 256)
 def load_sql_script(
     filepath : str | Path | None = None,
     *,
     sql_text : str | None        = None,
-) -> str :
+    **identifiers : str | tuple[ str, ...],
+) -> str | sql.Composed :
     """
     Load either an SQL file or an inline text and replace `@named_parameter` with `%(named_parameter)s`.
     
     Args:
         filepath : UTF-8 SQL file to read; omit when supplying sql_text.
         sql_text : Inline SQL to convert; omit when supplying filepath.
+        identifiers : Replace `{name}` fields with quoted SQL identifiers.
+            A string is one identifier; a tuple contains qualified parts, e.g. ("public", "businesses").
+            Query values remain `@named_parameter` placeholders and are bound separately at execution.
+    Returns:
+        A string without identifier arguments, or a psycopg Composed query with them.
     Raises:
         FileNotFoundError: The supplied file does not exist.
         ValueError: Both inputs or neither input were supplied.
@@ -242,6 +249,7 @@ def load_sql_script(
     Caveats:
     * IGNORES single-quoted emails, e.g., `'no@mail.com'`.
     * DOES NOT IGNORE strings when not adjacent to quotes, e.g. `'hello @name world'`.
+    * With identifier arguments, escape literal braces as {{ and }} for psycopg's SQL.format().
     """
     
     if ( filepath is None ) == ( sql_text is None ) :
@@ -250,7 +258,7 @@ def load_sql_script(
         else :
             raise ValueError(f"In {here()}: Supply 'filepath' or 'sql_text'.")
     
-    return re.sub(
+    script = re.sub(
         pattern = r"(?<!['\w.%+-])@([A-Za-z_]\w*)(?!['\w.])",
         repl    = r"%(\1)s",
         string  = (
@@ -259,6 +267,16 @@ def load_sql_script(
             sql_text
         ),
     )
+    if not identifiers :
+        return script
+    
+    quoted_identifiers = {
+        name : sql.Identifier(
+            *( value if isinstance( value, tuple) else ( value, ) )
+        )
+        for name, value in identifiers.items()
+    }
+    return sql.SQL(script).format(**(quoted_identifiers))
 
 
 def wrap_params( params_dict : dict[ str, Any]) -> defaultdict[ str, Any] :
