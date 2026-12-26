@@ -29,6 +29,8 @@ from typing import (
     Iterator,
 )
 
+from .printing import get_qualname as here
+
 
 # -----------------------------------------------------------------------------------------
 # TYPES AND GLOBAL VARIABLES
@@ -222,18 +224,40 @@ async def async_pooled_connection(
 # WRAPPERS
 
 @lru_cache( maxsize = 32)
-def load_sql_script( filepath : str | Path) -> str :
+def load_sql_script(
+    filepath : str | Path | None = None,
+    *,
+    sql_text : str | None        = None,
+) -> str :
     """
-    Load SQL script and replace `@named_parameter` with `%(named_parameter)s`. \\
-    Raises `FileNotFoundError` if file is not found. \n
+    Load either an SQL file or an inline text and replace `@named_parameter` with `%(named_parameter)s`.
+    
+    Args:
+        filepath : UTF-8 SQL file to read; omit when supplying sql_text.
+        sql_text : Inline SQL to convert; omit when supplying filepath.
+    Raises:
+        FileNotFoundError: The supplied file does not exist.
+        ValueError: Both inputs or neither input were supplied.
+    
     Caveats:
     * IGNORES single-quoted emails, e.g., `'no@mail.com'`.
     * DOES NOT IGNORE strings when not adjacent to quotes, e.g. `'hello @name world'`.
     """
+    
+    if ( filepath is None ) == ( sql_text is None ) :
+        if filepath is not None :
+            raise ValueError(f"In {here()}: Supply 'filepath' or 'sql_text', not both.")
+        else :
+            raise ValueError(f"In {here()}: Supply 'filepath' or 'sql_text'.")
+    
     return re.sub(
         pattern = r"(?<!['\w.%+-])@([A-Za-z_]\w*)(?!['\w.])",
         repl    = r"%(\1)s",
-        string  = Path(filepath).read_text( encoding = "utf-8"),
+        string  = (
+            Path(filepath).read_text( encoding = 'utf-8')
+            if filepath is not None else
+            sql_text
+        ),
     )
 
 
